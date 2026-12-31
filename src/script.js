@@ -442,6 +442,34 @@ floor.receiveShadow = true;
 scene.add(floor);
 
 /**
+ *  tweaks
+ */
+
+const snowGUI = renderer.inspector.createParameters("snow");
+snowGUI
+  .add(thickness, "value", 0, 1, 0.01)
+  .name("thickness")
+  .onChange(() => {
+    const far = near + safe.value + thickness.value;
+    depthCamera.far = far;
+    depthCamera.updateProjectionMatrix();
+  });
+snowGUI.add(blurStrength, "value", 0, 20, 0.01).name("blurStrength");
+snowGUI
+  .add(accumulationStrength, "value", 0, 0.1, 0.001)
+  .name("accumulation strength");
+snowGUI
+  .addButton(
+    {
+      reset: () => {
+        renderer.compute(resetSnowTextureCompute);
+      },
+    },
+    "reset",
+  )
+  .name("Reset [SPACE]");
+
+/**
  * Animate
  */
 const timer = new THREE.Timer();
