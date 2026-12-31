@@ -4,7 +4,19 @@ import { Inspector } from "three/addons/inspector/Inspector.js";
 import { SkyMesh } from "three/addons/objects/SkyMesh.js";
 import { GLTFLoader } from "three/addons/Addons.js";
 import { bloom } from "three/addons/tsl/display/BloomNode.js";
-import { pass, uniform, uv } from "three/tsl";
+import {
+  instanceIndex,
+  min,
+  pass,
+  positionLocal,
+  storageTexture,
+  texture,
+  uniform,
+  uv,
+  uvec2,
+  vec4,
+} from "three/tsl";
+import { Fn } from "three/tsl";
 
 /**
  * Base
@@ -254,6 +266,108 @@ const resolution = 512;
 const thickness = uniform(0.3);
 
 /**
+ * Depth
+ */
+const halfSize = size * 0.5;
+const near = 1;
+const safe = uniform(1);
+const far = near + safe.value + thickness.value;
+
+// Camera
+const depthCamera = new THREE.OrthographicCamera(
+  -halfSize,
+  halfSize,
+  halfSize,
+  -halfSize,
+  near,
+  far,
+);
+depthCamera.position.y = -(near + safe.value);
+depthCamera.rotation.x = Math.PI * 0.5;
+scene.add(depthCamera);
+
+//Helper
+// const cameraHelper = new THREE.CameraHelper(depthCamera);
+// scene.add(cameraHelper);
+
+// render target
+const depthRendertarget = new THREE.RenderTarget(resolution, resolution);
+
+// depth Texture
+const depthTexture = new THREE.DepthTexture();
+depthRendertarget.depthTexture = depthTexture;
+
+//DepthMaterial
+const depthMaterial = new THREE.NodeMaterial();
+depthMaterial.fragmentNode = vec4(0, 0, 0, 1);
+
+/**
+ *  Compute texture
+ */
+const snowTexture = new THREE.StorageTexture(resolution, resolution);
+snowTexture.format = THREE.RedFormat;
+snowTexture.type = THREE.FloatType;
+
+const snowTextureNode = storageTexture(snowTexture).setAccess(
+  THREE.NodeAccess.READ_WRITE,
+);
+
+// Reset compute
+const resetSnowTextureCompute = Fn(() => {
+  //UV
+  const indexUV = uvec2(
+    instanceIndex.mod(resolution),
+    instanceIndex.div(resolution),
+  );
+
+  snowTextureNode.store(indexUV, vec4(1, 0, 0, 0));
+})().compute(resolution * resolution);
+renderer.compute(resetSnowTextureCompute);
+
+window.addEventListener("keydown", (event) => {
+  if (event.code === "Space") {
+    renderer.compute(resetSnowTextureCompute);
+  }
+});
+
+// Update compute
+const updateSnowTextureCompute = Fn(() => {
+  //UV
+  const indexUV = uvec2(
+    instanceIndex.mod(resolution),
+    instanceIndex.div(resolution),
+  );
+
+  const textureUV = indexUV.toVec2().div(resolution);
+
+  //setup
+  const currentSnow = snowTextureNode.load(indexUV).r;
+  const newSnow = currentSnow.toVar();
+
+  //digDepth
+  const depth = texture(depthTexture, textureUV).r.remapClamp(
+    safe.div(thickness.add(safe)),
+    1,
+    0,
+    thickness,
+  );
+  newSnow.assign(min(newSnow, depth));
+
+  //Store
+  snowTextureNode.store(indexUV, vec4(newSnow, 0, 0, 0));
+})().compute(resolution * resolution);
+
+//Debug mesh
+const debugMesh = new THREE.Mesh(
+  new THREE.BoxGeometry(1, 1, 1),
+  new THREE.NodeMaterial(),
+);
+debugMesh.position.y = 2.5;
+debugMesh.scale.setScalar(2);
+debugMesh.material.fragmentNode = vec4(texture(snowTexture).r, 0, 0, 1);
+scene.add(debugMesh);
+
+/**
  * Floor
  */
 //Geometry
@@ -274,6 +388,19 @@ const material = new THREE.MeshStandardNodeMaterial({
 });
 
 material.opacityNode = uv().sub(0.5).length().smoothstep(0.5, 0.35);
+
+const snowElevation = Fn(([position]) => {
+  const snowUV = position.div(size).add(0.5);
+  return texture(snowTexture, snowUV).r;
+});
+
+material.positionNode = Fn(() => {
+  // Elivation
+  const newPosition = positionLocal.toVar();
+  newPosition.z.addAssign(snowElevation(newPosition.xy));
+
+  return newPosition;
+})();
 
 //mesh
 const floor = new THREE.Mesh(geometry, material);
@@ -315,6 +442,24 @@ const tick = () => {
   sphere.position.x += (intersect.x - sphere.position.x) * deltaTime * 3;
   sphere.position.y = 0.5;
   sphere.position.z += (intersect.z - sphere.position.z) * deltaTime * 3;
+
+  //Reset
+  const renderState = THREE.RendererUtils.resetRendererState(renderer);
+
+  //Render depth
+  floor.visible = false;
+  scene.overrideMaterial = depthMaterial;
+  renderer.setRenderTarget(depthRendertarget);
+  renderer.render(scene, depthCamera);
+
+  //restore
+  floor.visible = true;
+  scene.overrideMaterial = null;
+  renderer.setRenderTarget(null);
+  THREE.RendererUtils.restoreRendererState(renderer, renderState);
+
+  // Compute snow
+  renderer.compute(updateSnowTextureCompute);
 
   // Render
   renderPipeline.render();
