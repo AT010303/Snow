@@ -5,9 +5,13 @@ import { SkyMesh } from "three/addons/objects/SkyMesh.js";
 import { GLTFLoader } from "three/addons/Addons.js";
 import { bloom } from "three/addons/tsl/display/BloomNode.js";
 import {
+  add,
   cross,
+  deltaTime,
   instanceIndex,
+  ivec2,
   min,
+  mix,
   normalLocal,
   pass,
   positionLocal,
@@ -267,6 +271,8 @@ objectsGui.add(objectsOptions, "animated");
 const size = 20;
 const resolution = 512;
 const thickness = uniform(0.3);
+const blurStrength = uniform(5);
+const accumulationStrength = uniform(0.05);
 
 /**
  * Depth
@@ -344,8 +350,20 @@ const updateSnowTextureCompute = Fn(() => {
   const textureUV = indexUV.toVec2().div(resolution);
 
   //setup
+  const clampedDeltaTime = deltaTime.min(1 / 30);
   const currentSnow = snowTextureNode.load(indexUV).r;
   const newSnow = currentSnow.toVar();
+
+  newSnow.addAssign(accumulationStrength.mul(clampedDeltaTime));
+
+  // Blur
+  const side0 = snowTextureNode.load(indexUV.add(ivec2(0, 1))).r;
+  const side1 = snowTextureNode.load(indexUV.add(ivec2(1, 0))).r;
+  const side2 = snowTextureNode.load(indexUV.add(ivec2(0, -1))).r;
+  const side3 = snowTextureNode.load(indexUV.add(ivec2(-1, 0))).r;
+  const blurredSnow = add(currentSnow, side0, side1, side2, side3).div(5);
+
+  newSnow.assign(mix(newSnow, blurredSnow, blurStrength.mul(clampedDeltaTime)));
 
   //digDepth
   const depth = texture(depthTexture, textureUV).r.remapClamp(
@@ -360,15 +378,15 @@ const updateSnowTextureCompute = Fn(() => {
   snowTextureNode.store(indexUV, vec4(newSnow, 0, 0, 0));
 })().compute(resolution * resolution);
 
-//Debug mesh
-const debugMesh = new THREE.Mesh(
-  new THREE.BoxGeometry(1, 1, 1),
-  new THREE.NodeMaterial(),
-);
-debugMesh.position.y = 2.5;
-debugMesh.scale.setScalar(2);
-debugMesh.material.fragmentNode = vec4(texture(snowTexture).r, 0, 0, 1);
-scene.add(debugMesh);
+// //Debug mesh
+// const debugMesh = new THREE.Mesh(
+//   new THREE.BoxGeometry(1, 1, 1),
+//   new THREE.NodeMaterial(),
+// );
+// debugMesh.position.y = 2.5;
+// debugMesh.scale.setScalar(2);
+// debugMesh.material.fragmentNode = vec4(texture(snowTexture).r, 0, 0, 1);
+// scene.add(debugMesh);
 
 /**
  * Floor
