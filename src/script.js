@@ -5,8 +5,10 @@ import { SkyMesh } from "three/addons/objects/SkyMesh.js";
 import { GLTFLoader } from "three/addons/Addons.js";
 import { bloom } from "three/addons/tsl/display/BloomNode.js";
 import {
+  cross,
   instanceIndex,
   min,
+  normalLocal,
   pass,
   positionLocal,
   storageTexture,
@@ -17,6 +19,7 @@ import {
   vec4,
 } from "three/tsl";
 import { Fn } from "three/tsl";
+import { vec3 } from "three/tsl";
 
 /**
  * Base
@@ -398,6 +401,16 @@ material.positionNode = Fn(() => {
   // Elivation
   const newPosition = positionLocal.toVar();
   newPosition.z.addAssign(snowElevation(newPosition.xy));
+
+  // Normal
+  const spacing = size / resolution;
+  const positionA = positionLocal.add(vec3(spacing, 0, 0));
+  const positionB = positionLocal.add(vec3(0, spacing, 0));
+  positionA.z.addAssign(snowElevation(positionA.xy));
+  positionB.z.addAssign(snowElevation(positionB.xy));
+  const toA = positionA.sub(newPosition).normalize();
+  const toB = positionB.sub(newPosition).normalize();
+  normalLocal.assign(cross(toA, toB));
 
   return newPosition;
 })();
